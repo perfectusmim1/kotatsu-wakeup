@@ -121,14 +121,28 @@ class BookmarkGenreCatalogTest {
 		assertEquals(CanonicalGenre.MARTIAL_ARTS.id, BookmarkGenreCatalog.resolveGenreKey(bySlugKey))
 
 		val numericCustom = MangaTag(key = "42", title = "Dungeon Master", source = TestMangaSource)
-		assertEquals("custom:dungeon master", BookmarkGenreCatalog.resolveGenreKey(numericCustom))
+		assertEquals("custom:dungeonmaster", BookmarkGenreCatalog.resolveGenreKey(numericCustom))
 
 		val uuidCustom = MangaTag(
 			key = "391b0423-d847-456f-aff0-8b0cfc03066b",
 			title = "Regression Tower",
 			source = TestMangaSource,
 		)
-		assertEquals("custom:regression tower", BookmarkGenreCatalog.resolveGenreKey(uuidCustom))
+		assertEquals("custom:regressiontower", BookmarkGenreCatalog.resolveGenreKey(uuidCustom))
+	}
+
+	@Test
+	fun customTagsMergeCaseSpacingAndHyphenVariantsAutomatically() {
+		val variants = listOf("footjob", "Footjob", "FOOTJOB", "Foot Job", "Foot-Job", "foot_job")
+		val resolved = variants.map { BookmarkGenreCatalog.resolveGenreKey(it) }.toSet()
+		assertEquals(setOf("custom:footjob"), resolved)
+
+		val m1 = manga(1L, "Series A", TestMangaSource, "footjob")
+		val m2 = manga(2L, "Series B", TestMangaSource, "Footjob")
+		val m3 = manga(3L, "Series C", TestMangaSource, "Foot Job")
+		val collected = BookmarkGenreCatalog.collectGenres(listOf(m1, m2, m3), emptySet())
+		assertEquals(1, collected.size)
+		assertEquals(3, collected.single().seriesCount)
 	}
 
 	@Test

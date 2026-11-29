@@ -955,10 +955,11 @@ object BookmarkGenreCatalog {
 				return keyCanonical.id
 			}
 		}
-		if (normalizedTitle.isEmpty()) {
+		val compactTitle = normalizedTitle.replace(" ", "")
+		if (compactTitle.isEmpty()) {
 			return null
 		}
-		return CUSTOM_PREFIX + normalizedTitle
+		return CUSTOM_PREFIX + compactTitle
 	}
 
 	fun extractGenreKeys(manga: Manga): Set<String> {

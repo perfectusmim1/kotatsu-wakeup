@@ -109,14 +109,17 @@ class BookmarkGenresSheet :
 		rawQuery: String,
 	): List<ListModel> {
 		val normalizedQuery = BookmarkGenreCatalog.normalizeLookupKey(rawQuery)
+		val compactQuery = normalizedQuery.replace(" ", "")
 		val rawTrimmed = rawQuery.trim()
 		val filtered = if (normalizedQuery.isEmpty() && rawTrimmed.isEmpty()) {
 			genres
 		} else {
 			genres.filter { option ->
 				option.searchAliases.any { alias ->
+					val normalizedAlias = BookmarkGenreCatalog.normalizeLookupKey(alias)
 					(rawTrimmed.isNotEmpty() && alias.contains(rawTrimmed, ignoreCase = true)) ||
-						(normalizedQuery.isNotEmpty() && normalizedQuery in BookmarkGenreCatalog.normalizeLookupKey(alias))
+						(normalizedQuery.isNotEmpty() && normalizedQuery in normalizedAlias) ||
+						(compactQuery.isNotEmpty() && compactQuery in normalizedAlias.replace(" ", ""))
 				}
 			}
 		}
