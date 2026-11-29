@@ -82,10 +82,11 @@
 	<string name="bookmark_genre_harem">Harem</string>
 	<string name="bookmark_genre_reverse_harem">Ters Harem</string>
 	<string name="bookmark_genre_ecchi">Ecchi</string>
-	<string name="bookmark_genre_mature">Yetişkin</string>
+	<string name="bookmark_genre_mature">Yetişkin (+18)</string>
 	<string name="bookmark_genre_smut">Smut</string>
 	<string name="bookmark_genre_erotica">Erotik</string>
 	<string name="bookmark_genre_hentai">Hentai</string>
+	<string name="bookmark_genre_uncensored">Sansürsüz</string>
 	<string name="bookmark_genre_gore">Vahşet</string>
 	<string name="bookmark_genre_family">Aile</string>
 	<string name="bookmark_genre_space">Uzay</string>

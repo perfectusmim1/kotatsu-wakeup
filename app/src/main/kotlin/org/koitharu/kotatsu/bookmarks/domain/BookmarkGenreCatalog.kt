@@ -496,9 +496,10 @@ enum class CanonicalGenre(
 		titleRes = R.string.bookmark_genre_mature,
 		fallbackTitle = "Mature",
 		aliases = arrayOf(
-			"mature", "adult", "adults", "yetiskin", "olgun", "maduro", "adulto",
-			"adultos", "adulte", "adultes", "взрослое", "dewasa", "بالغ", "ناضج",
-			"truong thanh", "성인",
+			"mature", "adult", "adults", "yetiskin", "yetiskin icerik", "olgun", "olgun icerik",
+			"18", "18plus", "18 plus", "r18", "r 18", "adult18", "adult 18", "18 yas", "18 ustu",
+			"18 icerik", "nsfw", "xxx", "maduro", "adulto", "adultos", "adulte", "adultes",
+			"взрослое", "dewasa", "بالغ", "ناضج", "truong thanh", "성인",
 		),
 	),
 	SMUT(
@@ -515,6 +516,8 @@ enum class CanonicalGenre(
 		fallbackTitle = "Erotica",
 		aliases = arrayOf(
 			"erotica", "erotic", "erotik", "erotique", "erotico", "eroge", "эротика",
+			"porn", "porno", "pornographic", "pornography", "pornografi", "pornographie",
+			"sexual", "cinsel",
 		),
 	),
 	HENTAI(
@@ -523,6 +526,15 @@ enum class CanonicalGenre(
 		fallbackTitle = "Hentai",
 		aliases = arrayOf(
 			"hentai", "хентай", "هنتاي",
+		),
+	),
+	UNCENSORED(
+		id = "uncensored",
+		titleRes = R.string.bookmark_genre_uncensored,
+		fallbackTitle = "Uncensored",
+		aliases = arrayOf(
+			"uncensored", "sansursuz", "sin censura", "sem censura", "non censure",
+			"без цензуры", "tanpa sensor", "بدون سانسور", "غير خاضع للرقابة", "무삭제",
 		),
 	),
 	GORE(
@@ -1017,11 +1029,12 @@ object BookmarkGenreCatalog {
 		return buckets.values.map { bucket ->
 			val canonical = bucket.canonical
 			val title = resolveDisplayTitle(bucket, resources, lang)
-			val aliases = LinkedHashSet<String>(bucket.titleCounts.size + 2).apply {
+			val aliases = LinkedHashSet<String>(bucket.titleCounts.size + (canonical?.aliases?.size ?: 0) + 2).apply {
 				add(title)
 				addAll(bucket.titleCounts.keys)
 				if (canonical != null) {
 					add(canonical.fallbackTitle)
+					addAll(canonical.aliases)
 				}
 			}
 			BookmarkGenreOption(

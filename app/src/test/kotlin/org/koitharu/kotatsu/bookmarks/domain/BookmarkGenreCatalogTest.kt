@@ -78,6 +78,13 @@ class BookmarkGenreCatalogTest {
 			"Şeytanlar" to "Demons",
 			"Hayatta Kalma" to "Survival",
 			"Tek Bölümlük" to "One-Shot",
+			"Yetişkin" to "+18",
+			"18+" to "NSFW",
+			"R18" to "Mature",
+			"Yetişkin İçerik" to "Adult",
+			"Sansürsüz" to "Uncensored",
+			"Erotik" to "Porn",
+			"Porno" to "Erotica",
 		)
 		for ((trLabel, enLabel) in pairs) {
 			assertEquals(
