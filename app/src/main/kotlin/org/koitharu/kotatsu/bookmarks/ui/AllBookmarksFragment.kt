@@ -10,15 +10,22 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.appcompat.view.ActionMode
 import androidx.appcompat.widget.SearchView
+import androidx.core.graphics.Insets
 import androidx.core.view.MenuProvider
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
+import androidx.core.view.updatePadding
 import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.chip.Chip
 import dagger.hilt.android.AndroidEntryPoint
 import org.koitharu.kotatsu.R
 import org.koitharu.kotatsu.bookmarks.domain.Bookmark
+import org.koitharu.kotatsu.bookmarks.domain.BookmarkGenreOption
 import org.koitharu.kotatsu.bookmarks.domain.BookmarkSortOrder
 import org.koitharu.kotatsu.bookmarks.ui.adapter.BookmarksAdapter
+import org.koitharu.kotatsu.bookmarks.ui.genres.BookmarkGenresSheet
 import org.koitharu.kotatsu.bookmarks.ui.migrate.BookmarkMigrationSheet
 import org.koitharu.kotatsu.core.exceptions.resolve.SnackbarErrorObserver
 import org.koitharu.kotatsu.core.model.getTitle
@@ -31,14 +38,16 @@ import org.koitharu.kotatsu.core.ui.list.ListSelectionController
 import org.koitharu.kotatsu.core.ui.list.OnListItemClickListener
 import org.koitharu.kotatsu.core.ui.list.fastscroll.FastScroller
 import org.koitharu.kotatsu.core.ui.util.MenuInvalidator
+import org.koitharu.kotatsu.core.ui.util.RecyclerViewOwner
 import org.koitharu.kotatsu.core.ui.util.ReversibleActionObserver
+import org.koitharu.kotatsu.core.ui.widgets.ChipsView
 import org.koitharu.kotatsu.core.util.ext.addMenuProvider
 import org.koitharu.kotatsu.core.util.ext.consumeAllSystemBarsInsets
 import org.koitharu.kotatsu.core.util.ext.findAppCompatDelegate
 import org.koitharu.kotatsu.core.util.ext.observe
 import org.koitharu.kotatsu.core.util.ext.observeEvent
 import org.koitharu.kotatsu.core.util.ext.systemBarsInsets
-import org.koitharu.kotatsu.databinding.FragmentListSimpleBinding
+import org.koitharu.kotatsu.databinding.FragmentBookmarksBinding
 import org.koitharu.kotatsu.download.ui.worker.DownloadStartedObserver
 import org.koitharu.kotatsu.list.ui.GridSpanResolver
 import org.koitharu.kotatsu.list.ui.adapter.ListHeaderClickListener
@@ -52,13 +61,19 @@ import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.reader.ui.PageSaveHelper
 import javax.inject.Inject
 
+private const val MAX_INLINE_GENRE_CHIPS = 30
+private const val ALL_GENRES_CHIP_THRESHOLD = 5
+
 @AndroidEntryPoint
 class AllBookmarksFragment :
-	BaseFragment<FragmentListSimpleBinding>(),
+	BaseFragment<FragmentBookmarksBinding>(),
+	RecyclerViewOwner,
 	ListStateHolderListener,
 	OnListItemClickListener<Bookmark>,
 	ListSelectionController.Callback,
-	FastScroller.FastScrollListener, ListHeaderClickListener {
+	FastScroller.FastScrollListener,
+	ListHeaderClickListener,
+	ChipsView.OnChipClickListener {
 
 	@Inject
 	lateinit var settings: AppSettings
@@ -70,9 +85,15 @@ class AllBookmarksFragment :
 	private val viewModel by viewModels<AllBookmarksViewModel>()
 	private var bookmarksAdapter: BookmarksAdapter? = null
 	private var selectionController: ListSelectionController? = null
+	private var searchMenuItem: MenuItem? = null
 	private var lastSortOrder: BookmarkSortOrder? = null
 	private var lastQuery: String? = null
+	private var lastGenres: Set<String>? = null
+	private var lastSystemBars: Insets? = null
 	private var lastRandomBookmarkPageId: Long? = null
+
+	override val recyclerView: RecyclerView?
+		get() = viewBinding?.recyclerView
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
@@ -82,12 +103,12 @@ class AllBookmarksFragment :
 	override fun onCreateViewBinding(
 		inflater: LayoutInflater,
 		container: ViewGroup?,
-	): FragmentListSimpleBinding {
-		return FragmentListSimpleBinding.inflate(inflater, container, false)
+	): FragmentBookmarksBinding {
+		return FragmentBookmarksBinding.inflate(inflater, container, false)
 	}
 
 	override fun onViewBindingCreated(
-		binding: FragmentListSimpleBinding,
+		binding: FragmentBookmarksBinding,
 		savedInstanceState: Bundle?,
 	) {
 		super.onViewBindingCreated(binding, savedInstanceState)
@@ -100,6 +121,7 @@ class AllBookmarksFragment :
 		bookmarksAdapter = BookmarksAdapter(
 			clickListener = this,
 			headerClickListener = this,
+			stateHolderListener = this,
 		)
 		val spanSizeLookup = SpanSizeLookup()
 		with(binding.recyclerView) {
@@ -114,6 +136,8 @@ class AllBookmarksFragment :
 			layoutManager = lm
 			selectionController?.attachToRecyclerView(this)
 		}
+		binding.chipsGenres.onChipClickListener = this
+		viewModel.genreState.observe(viewLifecycleOwner, ::renderGenreChips)
 		viewModel.content.observe(viewLifecycleOwner) { items ->
 			if (items.singleOrNull() is LoadingState) {
 				bookmarksAdapter?.setItems(items, spanSizeLookup)
@@ -121,11 +145,14 @@ class AllBookmarksFragment :
 			}
 			val currentOrder = viewModel.sortOrder.value
 			val currentQuery = viewModel.query.value
+			val currentGenres = viewModel.genreState.value.selectedKeys
 			val sortChanged = lastSortOrder != null && lastSortOrder != currentOrder
 			val queryChanged = lastQuery != null && lastQuery != currentQuery
+			val genresChanged = lastGenres != null && lastGenres != currentGenres
 			lastSortOrder = currentOrder
 			lastQuery = currentQuery
-			if (sortChanged || queryChanged) {
+			lastGenres = currentGenres
+			if (sortChanged || queryChanged || genresChanged) {
 				val rv = viewBinding?.recyclerView
 				rv?.stopScroll()
 				bookmarksAdapter?.setItems(items) {
@@ -133,7 +160,7 @@ class AllBookmarksFragment :
 					val currentRv = viewBinding?.recyclerView ?: return@setItems
 					currentRv.stopScroll()
 					(currentRv.layoutManager as? GridLayoutManager)?.scrollToPositionWithOffset(0, 0)
-					if (sortChanged || currentQuery.isEmpty()) {
+					if (sortChanged || (currentQuery.isEmpty() && currentGenres.isEmpty())) {
 						(activity as? AppBarOwner)?.appBar?.setExpanded(true, true)
 					}
 					currentRv.post {
@@ -160,13 +187,8 @@ class AllBookmarksFragment :
 
 	override fun onApplyWindowInsets(v: View, insets: WindowInsetsCompat): WindowInsetsCompat {
 		val barsInsets = insets.systemBarsInsets
-		val basePadding = resources.getDimensionPixelOffset(R.dimen.list_spacing_normal)
-		viewBinding?.recyclerView?.setPadding(
-			barsInsets.left + basePadding,
-			barsInsets.top + basePadding,
-			barsInsets.right + basePadding,
-			barsInsets.bottom + basePadding,
-		)
+		lastSystemBars = barsInsets
+		viewBinding?.let { applyContentPadding(it, barsInsets) }
 		return insets.consumeAllSystemBarsInsets()
 	}
 
@@ -174,13 +196,24 @@ class AllBookmarksFragment :
 		super.onDestroyView()
 		bookmarksAdapter = null
 		selectionController = null
+		searchMenuItem = null
 		lastSortOrder = null
 		lastQuery = null
+		lastGenres = null
+		lastSystemBars = null
 	}
 
 	override fun onItemClick(item: Bookmark, view: View) {
 		if (selectionController?.onItemClick(item.pageId) != true) {
 			openBookmark(item)
+		}
+	}
+
+	override fun onChipClick(chip: Chip, data: Any?) {
+		when (data) {
+			GenreChipAction.ClearAll -> viewModel.clearGenreFilter()
+			GenreChipAction.OpenAllGenres -> BookmarkGenresSheet.show(childFragmentManager)
+			is String -> viewModel.toggleGenre(data)
 		}
 	}
 
@@ -215,7 +248,13 @@ class AllBookmarksFragment :
 
 	override fun onRetryClick(error: Throwable) = Unit
 
-	override fun onEmptyActionClick() = Unit
+	override fun onEmptyActionClick() {
+		viewModel.clearFilters()
+		val item = searchMenuItem
+		if (item != null && item.isActionViewExpanded) {
+			item.collapseActionView()
+		}
+	}
 
 	override fun onFastScrollStart(fastScroller: FastScroller) {
 		(activity as? AppBarOwner)?.appBar?.setExpanded(false, true)
@@ -311,6 +350,93 @@ class AllBookmarksFragment :
 		}
 	}
 
+	private fun renderGenreChips(state: BookmarksGenreBarState) {
+		val binding = viewBinding ?: return
+		val wasVisible = binding.scrollChips.isVisible
+		if (state.genres.isEmpty()) {
+			binding.scrollChips.isVisible = false
+			binding.chipsGenres.setChips(emptyList())
+			if (wasVisible) {
+				lastSystemBars?.let { applyContentPadding(binding, it) }
+			}
+			return
+		}
+		val activeCount = state.selectedKeys.size
+		val inlineGenres = selectInlineGenres(state.genres)
+		val chips = buildList(inlineGenres.size + 2) {
+			if (state.genres.size > 1) {
+				add(
+					ChipsView.ChipModel(
+						titleResId = R.string.bookmarks_filter_all_genres,
+						isChecked = activeCount == 0,
+						data = GenreChipAction.ClearAll,
+					),
+				)
+			}
+			if (state.genres.size > ALL_GENRES_CHIP_THRESHOLD) {
+				add(
+					ChipsView.ChipModel(
+						titleResId = R.string.bookmarks_filter_more_genres,
+						icon = R.drawable.ic_filter_menu,
+						counter = activeCount,
+						isChecked = activeCount > 0,
+						isDropdown = true,
+						data = GenreChipAction.OpenAllGenres,
+					),
+				)
+			}
+			for (genre in inlineGenres) {
+				add(
+					ChipsView.ChipModel(
+						title = genre.title,
+						counter = genre.seriesCount,
+						isChecked = genre.isSelected,
+						data = genre.key,
+					),
+				)
+			}
+		}
+		binding.chipsGenres.setChips(chips)
+		binding.scrollChips.isVisible = true
+		if (!wasVisible) {
+			lastSystemBars?.let { applyContentPadding(binding, it) }
+		}
+	}
+
+	private fun selectInlineGenres(genres: List<BookmarkGenreOption>): List<BookmarkGenreOption> {
+		if (genres.size <= MAX_INLINE_GENRE_CHIPS) {
+			return genres
+		}
+		val selected = genres.filter { it.isSelected }
+		val unselected = genres.filterNot { it.isSelected }
+		return (selected + unselected).take(MAX_INLINE_GENRE_CHIPS)
+	}
+
+	private fun applyContentPadding(binding: FragmentBookmarksBinding, barsInsets: Insets) {
+		val basePadding = resources.getDimensionPixelOffset(R.dimen.list_spacing_normal)
+		val chipPadding = resources.getDimensionPixelOffset(R.dimen.list_spacing)
+		if (binding.scrollChips.isVisible) {
+			binding.scrollChips.updatePadding(
+				left = barsInsets.left + chipPadding,
+				top = barsInsets.top,
+				right = barsInsets.right + chipPadding,
+			)
+			binding.recyclerView.setPadding(
+				barsInsets.left + basePadding,
+				basePadding,
+				barsInsets.right + basePadding,
+				barsInsets.bottom + basePadding,
+			)
+		} else {
+			binding.recyclerView.setPadding(
+				barsInsets.left + basePadding,
+				barsInsets.top + basePadding,
+				barsInsets.right + basePadding,
+				barsInsets.bottom + basePadding,
+			)
+		}
+	}
+
 	private fun downloadBookmarkedChapters(selectedIds: Set<Long>?, extraNextChapters: Int = 0) {
 		router.askForDownloadOverMeteredNetwork { allow ->
 			viewModel.downloadBookmarkedChapters(selectedIds, allow, extraNextChapters)
@@ -341,6 +467,11 @@ class AllBookmarksFragment :
 		}.show()
 	}
 
+	private enum class GenreChipAction {
+		ClearAll,
+		OpenAllGenres,
+	}
+
 	private inner class BookmarksMenuProvider :
 		MenuProvider,
 		SearchView.OnQueryTextListener,
@@ -349,6 +480,7 @@ class AllBookmarksFragment :
 		override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
 			menuInflater.inflate(R.menu.opt_bookmarks, menu)
 			val searchItem = menu.findItem(R.id.action_bookmarks_search)
+			searchMenuItem = searchItem
 			searchItem?.setOnActionExpandListener(this)
 			val searchView = searchItem?.actionView as? SearchView
 			if (searchView != null) {
