@@ -98,6 +98,217 @@ class BookmarkMatcherTest {
 	}
 
 	@Test
+	fun sameSeriesDoesNotMatchQueryIdBasedSources() {
+		val lookism = manga(
+			id = 1001L,
+			title = "Lookism",
+			url = "/webtoon/list?titleId=641253",
+			publicUrl = "https://m.comic.naver.com/webtoon/list?titleId=641253",
+			source = TestMangaSource,
+		)
+		val towerOfGod = manga(
+			id = 2002L,
+			title = "Tower of God",
+			url = "/webtoon/list?titleId=183559",
+			publicUrl = "https://m.comic.naver.com/webtoon/list?titleId=183559",
+			source = TestMangaSource,
+		)
+		assertFalse(BookmarkMatcher.isSameSeriesOnSameSource(lookism, towerOfGod))
+
+		val canvasA = manga(
+			id = 3001L,
+			title = "Canvas One",
+			url = "111",
+			publicUrl = "https://www.webtoons.com/en/canvas/a/list?title_no=111",
+			source = TestMangaSource,
+		)
+		val canvasB = manga(
+			id = 3002L,
+			title = "Canvas Two",
+			url = "222",
+			publicUrl = "https://www.webtoons.com/en/canvas/a/list?title_no=222",
+			source = TestMangaSource,
+		)
+		assertFalse(BookmarkMatcher.isSameSeriesOnSameSource(canvasA, canvasB))
+
+		val mikorokuA = manga(
+			id = 4001L,
+			title = "Mikoroku A",
+			url = "/detail.html?slug=alpha",
+			publicUrl = "https://mikoroku.example/detail.html?slug=alpha",
+			source = TestMangaSource,
+		)
+		val mikorokuB = manga(
+			id = 4002L,
+			title = "Mikoroku B",
+			url = "/detail.html?slug=beta",
+			publicUrl = "https://mikoroku.example/detail.html?slug=beta",
+			source = TestMangaSource,
+		)
+		assertFalse(BookmarkMatcher.isSameSeriesOnSameSource(mikorokuA, mikorokuB))
+	}
+
+	@Test
+	fun sameSeriesDoesNotMatchSharedMultiSegmentPrefixOrDateOrTurkishPrefix() {
+		val shinigamiA = manga(
+			id = 1001L,
+			title = "Solo Leveling",
+			url = "/manga/detail/101",
+			publicUrl = "https://shinigami.example/manga/detail/101",
+			source = TestMangaSource,
+		)
+		val shinigamiB = manga(
+			id = 1002L,
+			title = "Omniscient Reader",
+			url = "/manga/detail/202",
+			publicUrl = "https://shinigami.example/manga/detail/202",
+			source = TestMangaSource,
+		)
+		assertFalse(BookmarkMatcher.isSameSeriesOnSameSource(shinigamiA, shinigamiB))
+
+		val mangacixA = manga(
+			id = 2001L,
+			title = "One Piece",
+			url = "/books/101",
+			publicUrl = "https://mangacix.net/books/101",
+			source = TestMangaSource,
+		)
+		val mangacixB = manga(
+			id = 2002L,
+			title = "Bleach",
+			url = "/books/202",
+			publicUrl = "https://mangacix.net/books/202",
+			source = TestMangaSource,
+		)
+		assertFalse(BookmarkMatcher.isSameSeriesOnSameSource(mangacixA, mangacixB))
+
+		val bloggerA = manga(
+			id = 3001L,
+			title = "Seri Bir",
+			url = "/2024/05/seri-bir.html",
+			publicUrl = "https://zeist.example/2024/05/seri-bir.html",
+			source = TestMangaSource,
+		)
+		val bloggerB = manga(
+			id = 3002L,
+			title = "Seri Iki",
+			url = "/2024/09/seri-iki.html",
+			publicUrl = "https://zeist.example/2024/09/seri-iki.html",
+			source = TestMangaSource,
+		)
+		assertFalse(BookmarkMatcher.isSameSeriesOnSameSource(bloggerA, bloggerB))
+
+		val turkishA = manga(
+			id = 4001L,
+			title = "Kara Sovalye",
+			url = "/seri/kara-sovalye/",
+			publicUrl = "https://tr.example/seri/kara-sovalye/",
+			source = TestMangaSource,
+		)
+		val turkishB = manga(
+			id = 4002L,
+			title = "Beyaz Kule",
+			url = "/seri/beyaz-kule/",
+			publicUrl = "https://tr.example/seri/beyaz-kule/",
+			source = TestMangaSource,
+		)
+		assertFalse(BookmarkMatcher.isSameSeriesOnSameSource(turkishA, turkishB))
+	}
+
+	@Test
+	fun sameSeriesDoesNotMatchPlaceholderOrSharedAltTitlesOrDistinctSameTitleIds() {
+		val placeholderA = Manga(
+			id = 1001L,
+			title = "Berserk",
+			altTitles = setOf("Bilinmiyor", "Updating"),
+			url = "/manga/berserk/",
+			publicUrl = "https://tr.example/manga/berserk/",
+			rating = -1f,
+			contentRating = null,
+			coverUrl = null,
+			tags = emptySet(),
+			state = null,
+			authors = emptySet(),
+			source = TestMangaSource,
+		)
+		val placeholderB = Manga(
+			id = 1002L,
+			title = "Vagabond",
+			altTitles = setOf("Bilinmiyor", "Updating"),
+			url = "/manga/vagabond/",
+			publicUrl = "https://tr.example/manga/vagabond/",
+			rating = -1f,
+			contentRating = null,
+			coverUrl = null,
+			tags = emptySet(),
+			state = null,
+			authors = emptySet(),
+			source = TestMangaSource,
+		)
+		assertFalse(BookmarkMatcher.isSameSeriesOnSameSource(placeholderA, placeholderB))
+
+		val mainEntry = manga(
+			id = 2001L,
+			title = "Monster",
+			url = "/books/101",
+			publicUrl = "https://site.example/books/101",
+			source = TestMangaSource,
+		)
+		val distinctEntrySameTitle = manga(
+			id = 2002L,
+			title = "Monster",
+			url = "/books/202",
+			publicUrl = "https://site.example/books/202",
+			source = TestMangaSource,
+		)
+		assertFalse(BookmarkMatcher.isSameSeriesOnSameSource(mainEntry, distinctEntrySameTitle))
+	}
+
+	@Test
+	fun sameSeriesMatchesAsuraHashRotationAndNumericSlugRename() {
+		val asuraOld = manga(
+			id = 1001L,
+			title = "Solo Leveling",
+			url = "/comics/solo-leveling-a1b2c3d4",
+			publicUrl = "https://asuracomic.net/series/solo-leveling-a1b2c3d4",
+			source = TestMangaSource,
+		)
+		val asuraNew = manga(
+			id = 1002L,
+			title = "Solo Leveling",
+			url = "/comics/solo-leveling-e5f60718",
+			publicUrl = "https://asuracomic.net/series/solo-leveling-e5f60718",
+			source = TestMangaSource,
+		)
+		assertTrue(BookmarkMatcher.isSameSeriesOnSameSource(asuraOld, asuraNew))
+
+		val uzayOld = manga(
+			id = 2001L,
+			title = "My Series",
+			url = "/manga/1234/old-slug",
+			publicUrl = "https://uzay.example/manga/1234/old-slug",
+			source = TestMangaSource,
+		)
+		val uzayNew = manga(
+			id = 2002L,
+			title = "My Series",
+			url = "/manga/1234/new-slug",
+			publicUrl = "https://uzay.example/manga/1234/new-slug",
+			source = TestMangaSource,
+		)
+		assertTrue(BookmarkMatcher.isSameSeriesOnSameSource(uzayOld, uzayNew))
+
+		val uzayOther = manga(
+			id = 2003L,
+			title = "My Series",
+			url = "/manga/5678/new-slug",
+			publicUrl = "https://uzay.example/manga/5678/new-slug",
+			source = TestMangaSource,
+		)
+		assertFalse(BookmarkMatcher.isSameSeriesOnSameSource(uzayOld, uzayOther))
+	}
+
+	@Test
 	fun chapterRemapsByStoredMetadataEvenWithoutCachedChapters() {
 		val newChapters = (1..50).map { i ->
 			chapter(

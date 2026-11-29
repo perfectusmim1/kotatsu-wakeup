@@ -108,7 +108,12 @@ class BookmarksViewModel @Inject constructor(
 
 	fun removeBookmarks(ids: Set<Long>) {
 		launchJob(Dispatchers.Default) {
-			val handle = bookmarksRepository.removeBookmarks(ids)
+			val currentManga = manga.value
+			val handle = if (currentManga != null) {
+				bookmarksRepository.removeBookmarks(currentManga, ids)
+			} else {
+				bookmarksRepository.removeBookmarks(ids)
+			}
 			onActionDone.call(ReversibleAction(R.string.bookmarks_removed, handle))
 		}
 	}

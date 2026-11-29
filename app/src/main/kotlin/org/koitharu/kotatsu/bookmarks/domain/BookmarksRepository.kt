@@ -306,6 +306,30 @@ class BookmarksRepository @Inject constructor(
 		return BookmarksRestorer(entities)
 	}
 
+	suspend fun removeBookmarks(manga: Manga, pageIds: Set<Long>): ReversibleHandle {
+		if (pageIds.isEmpty()) {
+			return ReversibleHandle {}
+		}
+		val aliasIds = resolveBookmarkMangaIds(manga)
+		val entities = ArrayList<BookmarkEntity>(pageIds.size)
+		db.withTransaction {
+			val dao = db.getBookmarksDao()
+			for (pageId in pageIds) {
+				val matches = dao.findAllByPageId(pageId).filter { it.mangaId in aliasIds }
+				for (entity in matches) {
+					entities.add(entity)
+					dao.deleteByMangaAndPage(entity.mangaId, entity.pageId)
+				}
+			}
+		}
+		if (entities.isEmpty()) {
+			return ReversibleHandle {}
+		}
+		vault.recordExplicitRemoval(entities)
+		vault.syncFromDatabase(db)
+		return BookmarksRestorer(entities)
+	}
+
 	/**
 	 * Resolves the live [MangaChapter] for a bookmark whose [requestedChapterId] is no longer present
 	 * in [manga]. Checks both already-remapped rows (via [bookmarkPageId]) and fallback matching via
