@@ -122,13 +122,27 @@
 			app:layout_constraintStart_toStartOf="parent"
 			app:layout_constraintTop_toBottomOf="@id/textView_time">
 
-			<TextView
-				android:id="@+id/textView_body"
+			<LinearLayout
+				android:id="@+id/layout_body_content"
 				android:layout_width="match_parent"
 				android:layout_height="wrap_content"
-				android:textAppearance="?attr/textAppearanceBodyMedium"
-				android:textIsSelectable="true"
-				tools:text="The art in this chapter was genuinely spectacular." />
+				android:orientation="vertical">
+
+				<TextView
+					android:id="@+id/textView_body"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:textAppearance="?attr/textAppearanceBodyMedium"
+					android:textIsSelectable="true"
+					tools:text="The art in this chapter was genuinely spectacular." />
+
+				<LinearLayout
+					android:id="@+id/layout_images"
+					android:layout_width="match_parent"
+					android:layout_height="wrap_content"
+					android:orientation="vertical"
+					android:visibility="gone" />
+			</LinearLayout>
 
 			<com.google.android.material.button.MaterialButton
 				android:id="@+id/button_reveal_spoiler"

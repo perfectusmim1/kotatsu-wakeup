@@ -6,9 +6,9 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.appcompat.widget.PopupMenu
-import androidx.core.text.HtmlCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.DiffUtil
@@ -23,7 +23,9 @@ import coil3.request.placeholder
 import coil3.target.ImageViewTarget
 import coil3.util.CoilUtils
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.loadingindicator.LoadingIndicator
+import com.google.android.material.shape.ShapeAppearanceModel
 import org.koitharu.kotatsu.R
 import org.koitharu.kotatsu.core.util.ext.enqueueWith
 import org.koitharu.kotatsu.core.util.ext.getThemeColor
@@ -52,6 +54,7 @@ class SourceCommentAdapter(
 		fun onDeleteClick(comment: SourceComment)
 		fun onLoadMoreReplies(parentComment: SourceComment)
 		fun onLoadMoreComments()
+		fun onImageClick(imageUrl: String, anchor: View)
 	}
 
 	override fun getItemViewType(position: Int): Int = when (getItem(position)) {
@@ -149,7 +152,7 @@ class SourceCommentAdapter(
 			val caps = item.capabilities
 			val context = binding.root.context
 
-			val indentDp = item.depth.coerceAtMost(2) * 20
+			val indentDp = item.depth.coerceAtMost(3) * 16
 			binding.containerComment.updateLayoutParams<LinearLayout.LayoutParams> {
 				marginStart = context.resources.resolveDp(indentDp)
 			}
@@ -193,26 +196,26 @@ class SourceCommentAdapter(
 			binding.buttonMore.isVisible = comment.canEdit || comment.canDelete
 
 			val showSpoilerMask = comment.isSpoiler && !item.isSpoilerRevealed
-			binding.textViewBody.isVisible = !showSpoilerMask
+			val parsed = SourceCommentContentParser.parse(comment)
+			binding.layoutBodyContent.isVisible = !showSpoilerMask
 			binding.buttonRevealSpoiler.isVisible = showSpoilerMask
-			val originalBody = comment.body.ifBlank {
-				comment.bodyHtml?.let {
-					HtmlCompat.fromHtml(it, HtmlCompat.FROM_HTML_MODE_COMPACT).trim()
-				} ?: ""
-			}
 			if (!showSpoilerMask) {
-				binding.textViewBody.text = if (item.isShowingTranslation && !item.translatedBody.isNullOrBlank()) {
+				val displayText = if (item.isShowingTranslation && !item.translatedBody.isNullOrBlank()) {
 					item.translatedBody
 				} else {
-					originalBody
+					parsed.text
 				}
+				binding.textViewBody.textAndVisible = displayText.takeIf { it.isNotBlank() }
+				bindCommentImages(parsed.imageUrls, hasText = !displayText.isNullOrBlank())
+			} else {
+				clearCommentImages()
 			}
 
 			val primaryColor = context.getThemeColor(appcompatR.attr.colorPrimary)
 			val errorColor = context.getThemeColor(appcompatR.attr.colorError)
 			val neutralColor = context.getThemeColor(materialR.attr.colorOnSurfaceVariant)
 
-			val hasBody = !showSpoilerMask && originalBody.isNotBlank()
+			val hasBody = !showSpoilerMask && parsed.text.isNotBlank()
 			binding.progressTranslate.isVisible = hasBody && item.isTranslating
 			binding.buttonTranslate.isVisible = hasBody && !item.isTranslating
 			binding.buttonTranslate.setText(
@@ -278,6 +281,63 @@ class SourceCommentAdapter(
 			}
 			popup.show()
 		}
+
+		private fun clearCommentImages() {
+			val container = binding.layoutImages
+			for (i in 0 until container.childCount) {
+				val iv = container.getChildAt(i) as? ImageView ?: continue
+				CoilUtils.dispose(iv)
+				iv.setImageDrawable(null)
+			}
+			container.removeAllViews()
+			container.isVisible = false
+		}
+
+		private fun bindCommentImages(imageUrls: List<String>, hasText: Boolean) {
+			if (imageUrls.isEmpty()) {
+				clearCommentImages()
+				return
+			}
+			val container = binding.layoutImages
+			val context = container.context
+			val res = context.resources
+			val capped = imageUrls.take(MAX_COMMENT_IMAGES)
+			for (i in 0 until container.childCount) {
+				(container.getChildAt(i) as? ImageView)?.let(CoilUtils::dispose)
+			}
+			container.removeAllViews()
+			container.isVisible = true
+			val cornerRadius = res.resolveDp(10).toFloat()
+			val maxHeightPx = res.resolveDp(240)
+			val spacingPx = res.resolveDp(6)
+			val shapeModel = ShapeAppearanceModel.builder()
+				.setAllCornerSizes(cornerRadius)
+				.build()
+			capped.forEachIndexed { index, url ->
+				val imageView = ShapeableImageView(context).apply {
+					shapeAppearanceModel = shapeModel
+					adjustViewBounds = true
+					maxHeight = maxHeightPx
+					scaleType = ImageView.ScaleType.FIT_START
+					layoutParams = LinearLayout.LayoutParams(
+						ViewGroup.LayoutParams.WRAP_CONTENT,
+						ViewGroup.LayoutParams.WRAP_CONTENT,
+					).apply {
+						topMargin = if (hasText || index > 0) spacingPx else 0
+					}
+					setOnClickListener { v ->
+						listener.onImageClick(url, v)
+					}
+				}
+				container.addView(imageView)
+				ImageRequest.Builder(context)
+					.data(url)
+					.mangaSourceExtra(source)
+					.crossfade(true)
+					.target(ImageViewTarget(imageView))
+					.enqueueWith(coil)
+			}
+		}
 	}
 
 	private inner class LoadMoreViewHolder(
@@ -289,7 +349,7 @@ class SourceCommentAdapter(
 		fun bindReplies(item: SourceCommentListItem.LoadMoreRepliesItem) {
 			val lp = button.layoutParams as FrameLayout.LayoutParams
 			lp.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-			lp.marginStart = container.resources.resolveDp(24)
+			lp.marginStart = container.resources.resolveDp(item.depth.coerceAtMost(3) * 16 + 8)
 			button.layoutParams = lp
 			button.setText(R.string.community_load_more_replies)
 			button.isVisible = !item.isLoading
@@ -328,5 +388,6 @@ class SourceCommentAdapter(
 
 		const val MENU_EDIT = 1
 		const val MENU_DELETE = 2
+		const val MAX_COMMENT_IMAGES = 8
 	}
 }

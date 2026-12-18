@@ -40,6 +40,7 @@ sealed interface SourceCommentListItem {
 	data class LoadMoreRepliesItem(
 		val parentComment: SourceComment,
 		val isLoading: Boolean,
+		val depth: Int = 1,
 	) : SourceCommentListItem {
 		override val itemId: String
 			get() = "more_replies:${parentComment.id}"

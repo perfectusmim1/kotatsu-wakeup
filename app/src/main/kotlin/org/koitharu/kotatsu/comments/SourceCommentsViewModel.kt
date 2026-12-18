@@ -3,7 +3,6 @@ package org.koitharu.kotatsu.comments
 import android.text.format.DateUtils
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
-import androidx.core.text.HtmlCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -168,7 +167,7 @@ class SourceCommentsViewModel @Inject constructor(
 					cursor = current.nextCursor,
 				)
 			}.onSuccess { pageResult ->
-				val merged = mergeComments(current.comments, pageResult.comments)
+				val merged = normalizeCommentTree(mergeComments(current.comments, pageResult.comments))
 				cacheWidgetFromPageIfMissing(pageResult.widgetContext)
 				_nativeState.update {
 					it.copy(
@@ -256,11 +255,7 @@ class SourceCommentsViewModel @Inject constructor(
 	}
 
 	private fun extractPlainBody(comment: SourceComment): String {
-		return comment.body.ifBlank {
-			comment.bodyHtml?.let {
-				HtmlCompat.fromHtml(it, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
-			} ?: ""
-		}.trim()
+		return SourceCommentContentParser.parse(comment).text.toString().trim()
 	}
 
 	fun toggleReplies(comment: SourceComment) {
@@ -301,7 +296,22 @@ class SourceCommentsViewModel @Inject constructor(
 					page = 1,
 				)
 			}.onSuccess { pageResult ->
-				val loaded = pageResult.comments.ifEmpty { comment.replies }
+				val existingById = comment.replies.associateBy { it.id }
+				val rawLoaded = pageResult.comments.ifEmpty { comment.replies }.map { item ->
+					val prev = existingById[item.id]
+					if (prev != null && item.replies.isEmpty() && prev.replies.isNotEmpty()) {
+						item.copy(
+							replies = prev.replies,
+							repliesCount = maxOf(item.repliesCount, prev.repliesCount),
+						)
+					} else {
+						item
+					}
+				}
+				val loaded = normalizeRepliesList(
+					parentId = comment.id,
+					incoming = rawLoaded,
+				)
 				repliesMap[comment.id] = ReplyThreadState(
 					replies = loaded,
 					isExpanded = true,
@@ -345,7 +355,10 @@ class SourceCommentsViewModel @Inject constructor(
 					cursor = thread.nextCursor,
 				)
 			}.onSuccess { pageResult ->
-				val merged = mergeComments(thread.replies, pageResult.comments)
+				val merged = normalizeRepliesList(
+					parentId = parentComment.id,
+					incoming = mergeComments(thread.replies, pageResult.comments),
+				)
 				repliesMap[parentComment.id] = thread.copy(
 					replies = merged,
 					isLoading = false,
@@ -424,16 +437,25 @@ class SourceCommentsViewModel @Inject constructor(
 							replies = mergedReplies,
 							isExpanded = true,
 						)
-						_nativeState.update { state ->
-							val updatedList = state.comments.map { item ->
-								if (item.id == parent.id) {
+						for ((threadParentId, thread) in repliesMap) {
+							if (threadParentId != parent.id) {
+								val updatedThreadReplies = updateCommentInTree(thread.replies, parent.id) { item ->
 									item.copy(
 										repliesCount = maxOf(item.repliesCount + 1, mergedReplies.size),
 										replies = mergedReplies,
 									)
-								} else {
-									item
 								}
+								if (updatedThreadReplies !== thread.replies) {
+									repliesMap[threadParentId] = thread.copy(replies = updatedThreadReplies)
+								}
+							}
+						}
+						_nativeState.update { state ->
+							val updatedList = updateCommentInTree(state.comments, parent.id) { item ->
+								item.copy(
+									repliesCount = maxOf(item.repliesCount + 1, mergedReplies.size),
+									replies = mergedReplies,
+								)
 							}
 							state.copy(
 								comments = updatedList,
@@ -576,12 +598,13 @@ class SourceCommentsViewModel @Inject constructor(
 					}
 				}
 				cacheWidgetFromPageIfMissing(pageResult.widgetContext)
+				val normalizedComments = normalizeCommentTree(pageResult.comments)
 				_nativeState.update {
 					it.copy(
 						isLoading = false,
 						isRefreshing = false,
 						error = null,
-						comments = pageResult.comments,
+						comments = normalizedComments,
 						hasNextPage = pageResult.hasNextPage,
 						nextPage = pageResult.page + 1,
 						nextCursor = pageResult.nextCursor,
@@ -624,22 +647,12 @@ class SourceCommentsViewModel @Inject constructor(
 
 	private fun replaceCommentInState(updated: SourceComment) {
 		_nativeState.update { state ->
-			val topUpdated = state.comments.map { item ->
-				if (item.id == updated.id) {
-					updated
-				} else if (item.replies.any { it.id == updated.id }) {
-					item.copy(replies = item.replies.map { r -> if (r.id == updated.id) updated else r })
-				} else {
-					item
-				}
-			}
-			state.copy(comments = topUpdated)
+			state.copy(comments = updateCommentInTree(state.comments, updated.id) { updated })
 		}
 		for ((parentId, thread) in repliesMap) {
-			if (thread.replies.any { it.id == updated.id }) {
-				repliesMap[parentId] = thread.copy(
-					replies = thread.replies.map { if (it.id == updated.id) updated else it },
-				)
+			val mapped = updateCommentInTree(thread.replies, updated.id) { updated }
+			if (mapped !== thread.replies) {
+				repliesMap[parentId] = thread.copy(replies = mapped)
 			}
 		}
 		synchronized(translationLock) {
@@ -658,16 +671,11 @@ class SourceCommentsViewModel @Inject constructor(
 				if (match) removedTopLevel = true
 				match
 			}.map { item ->
-				if (item.replies.any { it.id == target.id }) {
+				val result = removeCommentFromTree(item, target.id)
+				if (result.second && decrementedParentId == null) {
 					decrementedParentId = item.id
-					val newReplies = item.replies.filterNot { it.id == target.id }
-					item.copy(
-						replies = newReplies,
-						repliesCount = (item.repliesCount - 1).coerceAtLeast(newReplies.size),
-					)
-				} else {
-					item
 				}
+				result.first
 			}
 			state.copy(
 				comments = filteredTop,
@@ -682,16 +690,15 @@ class SourceCommentsViewModel @Inject constructor(
 				if (decrementedParentId == null) {
 					_nativeState.update { state ->
 						state.copy(
-							comments = state.comments.map { item ->
-								if (item.id == parentId) {
-									item.copy(repliesCount = (item.repliesCount - 1).coerceAtLeast(remaining.size))
-								} else {
-									item
-								}
+							comments = updateCommentInTree(state.comments, parentId) { item ->
+								item.copy(repliesCount = (item.repliesCount - 1).coerceAtLeast(remaining.size))
 							},
 						)
 					}
 				}
+			} else {
+				val updatedReplies = thread.replies.map { removeCommentFromTree(it, target.id).first }
+				repliesMap[parentId] = thread.copy(replies = updatedReplies)
 			}
 		}
 	}
@@ -706,14 +713,14 @@ class SourceCommentsViewModel @Inject constructor(
 				)
 			}
 			val built = ArrayList<SourceCommentListItem>(state.comments.size * 2)
-			for (comment in state.comments) {
+			fun appendCommentNode(comment: SourceComment, depth: Int) {
 				val thread = repliesMap[comment.id]
 				val isExpanded = thread?.isExpanded == true
 				val isLoadingReplies = thread?.isLoading == true
 				built.add(
 					SourceCommentListItem.CommentItem(
 						comment = comment,
-						depth = 0,
+						depth = depth,
 						isSpoilerRevealed = comment.id in revealedSpoilerIds,
 						isRepliesExpanded = isExpanded,
 						isLoadingReplies = isLoadingReplies,
@@ -727,36 +734,77 @@ class SourceCommentsViewModel @Inject constructor(
 				)
 				if (isExpanded && thread != null) {
 					for (reply in thread.replies) {
-						built.add(
-							SourceCommentListItem.CommentItem(
-								comment = reply,
-								depth = 1,
-								isSpoilerRevealed = reply.id in revealedSpoilerIds,
-								isRepliesExpanded = false,
-								isLoadingReplies = false,
-								isLiking = reply.id in likingCommentIds,
-								formattedTime = formatTime(reply),
-								capabilities = capabilities,
-								translatedBody = translatedCopy[reply.id],
-								isShowingTranslation = reply.id in showingCopy,
-								isTranslating = reply.id in translatingCopy,
-							),
-						)
+						appendCommentNode(reply, depth + 1)
 					}
 					if (thread.hasNextPage) {
 						built.add(
 							SourceCommentListItem.LoadMoreRepliesItem(
 								parentComment = comment,
 								isLoading = thread.isLoading,
+								depth = depth + 1,
 							),
 						)
 					}
 				}
 			}
+			for (comment in state.comments) {
+				appendCommentNode(comment, depth = 0)
+			}
 			if (state.hasNextPage) {
 				built.add(SourceCommentListItem.LoadMoreCommentsItem(isLoading = state.isLoadingMore))
 			}
 			state.copy(items = built)
+		}
+	}
+
+	private fun updateCommentInTree(
+		comments: List<SourceComment>,
+		targetId: String,
+		transform: (SourceComment) -> SourceComment,
+	): List<SourceComment> {
+		var changed = false
+		val mapped = comments.map { item ->
+			if (item.id == targetId) {
+				changed = true
+				transform(item)
+			} else if (item.replies.isNotEmpty()) {
+				val updatedReplies = updateCommentInTree(item.replies, targetId, transform)
+				if (updatedReplies !== item.replies) {
+					changed = true
+					item.copy(replies = updatedReplies)
+				} else {
+					item
+				}
+			} else {
+				item
+			}
+		}
+		return if (changed) mapped else comments
+	}
+
+	private fun removeCommentFromTree(
+		comment: SourceComment,
+		targetId: String,
+	): Pair<SourceComment, Boolean> {
+		if (comment.replies.isEmpty()) return comment to false
+		var changed = false
+		val filtered = ArrayList<SourceComment>(comment.replies.size)
+		for (reply in comment.replies) {
+			if (reply.id == targetId) {
+				changed = true
+			} else {
+				val (updatedChild, childChanged) = removeCommentFromTree(reply, targetId)
+				if (childChanged) changed = true
+				filtered.add(updatedChild)
+			}
+		}
+		return if (changed) {
+			comment.copy(
+				replies = filtered,
+				repliesCount = (comment.repliesCount - 1).coerceAtLeast(filtered.size),
+			) to true
+		} else {
+			comment to false
 		}
 	}
 
@@ -806,6 +854,71 @@ class SourceCommentsViewModel @Inject constructor(
 	companion object {
 		const val ARG_MANGA = "manga"
 		const val ARG_CHAPTER = "chapter"
+
+		internal fun normalizeRepliesList(
+			parentId: String,
+			incoming: List<SourceComment>,
+		): List<SourceComment> {
+			if (incoming.isEmpty()) return emptyList()
+			return normalizeCommentTree(
+				incoming.map { c ->
+					if (c.parentId.isNullOrBlank()) c.copy(parentId = parentId) else c
+				},
+			)
+		}
+
+		internal fun normalizeCommentTree(comments: List<SourceComment>): List<SourceComment> {
+			if (comments.isEmpty()) return emptyList()
+			val byId = LinkedHashMap<String, SourceComment>(comments.size * 2)
+			fun collect(node: SourceComment, fallbackParentId: String?) {
+				val resolvedParent = node.parentId?.takeIf { it.isNotBlank() && it != "0" } ?: fallbackParentId
+				val normalizedNode = if (resolvedParent != node.parentId) {
+					node.copy(parentId = resolvedParent)
+				} else {
+					node
+				}
+				val existing = byId[node.id]
+				if (existing == null) {
+					byId[node.id] = normalizedNode.copy(replies = emptyList())
+				} else {
+					val mergedParent = existing.parentId ?: resolvedParent
+					byId[node.id] = existing.copy(
+						parentId = mergedParent,
+						repliesCount = maxOf(existing.repliesCount, normalizedNode.repliesCount),
+					)
+				}
+				for (child in node.replies) {
+					collect(child, node.id)
+				}
+			}
+			for (comment in comments) {
+				collect(comment, null)
+			}
+
+			val childrenByParent = LinkedHashMap<String, MutableList<String>>()
+			val topLevelIds = ArrayList<String>()
+			for ((id, node) in byId) {
+				val pid = node.parentId?.takeIf { it.isNotBlank() && it != "0" && it != id && it in byId }
+				if (pid != null) {
+					childrenByParent.getOrPut(pid) { ArrayList() }.add(id)
+				} else {
+					topLevelIds.add(id)
+				}
+			}
+
+			val visited = HashSet<String>(byId.size)
+			fun buildSubtree(id: String): SourceComment? {
+				if (!visited.add(id)) return null
+				val node = byId[id] ?: return null
+				val nested = childrenByParent[id].orEmpty().mapNotNull { buildSubtree(it) }
+				return node.copy(
+					replies = nested,
+					repliesCount = maxOf(node.repliesCount, nested.size),
+				)
+			}
+
+			return topLevelIds.mapNotNull { buildSubtree(it) }
+		}
 
 		internal fun resolveTargetLanguageFromLocale(locale: Locale): String {
 			val tag = locale.toLanguageTag()

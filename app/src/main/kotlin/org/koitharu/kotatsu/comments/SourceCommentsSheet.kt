@@ -188,6 +188,10 @@ class SourceCommentsSheet :
 		viewModel.loadMoreComments()
 	}
 
+	override fun onImageClick(imageUrl: String, anchor: View) {
+		router.openImage(imageUrl, viewModel.manga.source, anchor)
+	}
+
 	private fun setupModeSwitcher(binding: SheetSourceCommentsBinding) {
 		binding.toggleGroupMode.isVisible = viewModel.showTabSwitcher
 		binding.toggleGroupMode.addOnButtonCheckedListener { _, checkedId, isChecked ->
